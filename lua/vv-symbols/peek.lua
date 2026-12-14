@@ -61,9 +61,8 @@ local function commit()
     vim.api.nvim_set_current_win(active.source_win)
   end
 
-  vim.lsp.util.show_document({ uri = location.uri, range = range }, active.encoding or 'utf-16', {
-    focus = true,
-  })
+  if active.before_jump and active.before_jump() == false then return end
+  require('vv-symbols.preview').jump({ uri = location.uri, range = range }, active.encoding)
 end
 
 ---快照对应的真实文档 buffer：加载并确保产生该位置的 client 已 attach，供浮窗内继续查询
@@ -189,6 +188,13 @@ local function stop_loading()
   loading = nil
 end
 
+local function finish_request(active)
+  local finish = active and active.on_finish
+  if not finish then return end
+  active.on_finish = nil
+  finish()
+end
+
 ---释放查询会话；不操作浮窗，供主动关闭与 UI 关闭回调共同使用
 local function release_session()
   if not state and not loading then return end
@@ -198,6 +204,7 @@ local function release_session()
   revision = revision + 1
   stop_loading()
   if active and active.cancel then pcall(active.cancel) end
+  finish_request(active)
 end
 
 ---把 vv-symbols 的 peek 配置翻译为 ui_peek 的几何与键位策略；同表幂等
@@ -227,7 +234,7 @@ local function show(location)
 end
 
 ---查询并在浮窗预览光标符号的 LSP 位置
----@param opts {method?:string,fallback_method?:string,buf:integer,cursor:{line:integer,byte_col:integer},client_id?:integer,timeout_ms?:integer,include_declaration?:boolean,peek:VVSymbolsPeekConfig,loading_buf?:integer}
+---@param opts {method?:string,fallback_method?:string,buf:integer,cursor:{line:integer,byte_col:integer},client_id?:integer,timeout_ms?:integer,include_declaration?:boolean,peek:VVSymbolsPeekConfig,loading_buf?:integer,on_finish?:fun(),before_jump?:fun():boolean?}
 function M.open(opts)
   local method = opts.method or 'implementation'
   if not titles[method] then
@@ -245,7 +252,10 @@ function M.open(opts)
     state.cancel()
     state.cancel = nil
   end
+  finish_request(state)
   if not state then state = { source_win = source_win } end
+  state.on_finish = opts.on_finish
+  if not info or info.win ~= current then state.before_jump = opts.before_jump end
   -- 浮窗内再次查询：失败或无结果时保留当前预览，不关闭浮窗
   local keep = info ~= nil and info.win == current and state.locations ~= nil
   revision = revision + 1
@@ -281,6 +291,8 @@ function M.open(opts)
 
       -- 整条查询链终结时才停止等待帧；过期回调不能影响新请求
       if handle then handle:stop() end
+      finish_request(state)
+      if revision ~= token then return end
       if err then
         if not keep then M.close(true) end
         local message = type(err) == 'table' and (err.message or vim.inspect(err)) or tostring(err)
@@ -311,6 +323,9 @@ function M.open(opts)
     if pending and revision == token then state.cancel = cancel end
   end
   query(method, opts.fallback_method)
+  return function()
+    if revision == token then M.close(false) end
+  end
 end
 
 ---把配置的查询方法解析为实际方法与后备方法；非 'auto' 原样返回、无后备

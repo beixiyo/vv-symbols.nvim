@@ -61,6 +61,7 @@ return {
         width = 42,           -- 初始宽度，手动 resize 后保留新宽度
         position = 'left',    -- 'left' / 'right'
         preview = true,       -- 移动光标时预览源码
+        focus_mode = true,    -- 多分屏时在临时标签页显示面板和源码
       },
       filter = {
         mode = 'subseq',      -- 子序列；也支持 'fixed' 子串、'regex' 正则
@@ -198,6 +199,12 @@ nvim-ufo 用户可配置 `fold_virt_text_handler` 拼接 chunks（ufo 更新循�
 | `VVSymbolsZeroReferences` | 链接 `DiagnosticError` |
 | `VVSymbolsLink` | 按住 Ctrl 悬停的可跳转标识符：链接 `Underlined` |
 | `VVSymbolsReferenceMatch` | 空（列表内不标记引用范围） |
+
+## 跳转集成
+
+确认跳转成功后触发 `User VVSymbolsJump`，`event.data` 包含目标 `win` 和 `buf`
+
+`peek({ buf, cursor, on_finish, before_jump })` 可从快照查询真实文档。请求结束或取消时调用 `on_finish()`，用于释放临时文档；确认时先关闭浮窗，再调用 `before_jump()`，返回 `false` 可取消跳转。返回的取消函数只作用于该次查询
 
 ## 常用命令
 

@@ -65,6 +65,7 @@ return {
         width = 42,           -- Initial width; manual resizing preserves the new width
         position = 'left',    -- 'left' / 'right'
         preview = true,       -- Preview source as the cursor moves
+        focus_mode = true,    -- Isolate the panel and source when editing in multiple splits
       },
       filter = {
         mode = 'subseq',      -- Subsequence; also 'fixed' substring or 'regex'
@@ -207,6 +208,12 @@ All groups are registered with `default = true`, so colorscheme or user definiti
 | `VVSymbolsZeroReferences` | Links to `DiagnosticError` |
 | `VVSymbolsLink` | Jumpable identifier while hovering with Ctrl held: links to `Underlined` |
 | `VVSymbolsReferenceMatch` | Empty (reference ranges are not marked inside lists) |
+
+## Jump integration
+
+`User VVSymbolsJump` fires after a successful direct jump, list confirmation or peek confirmation. `event.data` contains the destination `win` and `buf`.
+
+`peek({ buf, cursor, on_finish, before_jump })` can query a real document from a snapshot. `on_finish()` releases request resources on completion or cancellation. `before_jump()` runs after the float closes and may return `false` to veto the jump. The returned cancellation function is scoped to this query.
 
 ## Common commands
 

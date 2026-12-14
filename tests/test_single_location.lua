@@ -43,6 +43,11 @@ T['单位置跳转、编码与取消隔离'] = function()
     cancelled.callback(nil, { locations = { location }, encoding = 'utf-16' })
     assert(vim.api.nvim_get_current_buf() == source and not plugin.is_open(), '关闭应取消延迟的单结果跳转')
 
+    -- 两个分屏显示同一 buffer，不能靠文件名推断发起窗口
+    vim.o.columns = 180
+    vim.cmd('belowright vsplit')
+    local origin = vim.api.nvim_get_current_win()
+    local original_tab, layout = vim.api.nvim_get_current_tabpage(), vim.fn.winlayout()
     plugin.references()
     requests[#requests].callback(nil, {
       locations = {
@@ -55,7 +60,12 @@ T['单位置跳转、编码与取消隔离'] = function()
       encoding = 'utf-16',
     })
     assert(plugin.is_open(), '多目标应打开结果列表')
-    plugin.close()
+    assert(vim.api.nvim_get_current_tabpage() ~= original_tab, '多分屏的引用列表默认在临时页打开')
+    vim.api.nvim_feedkeys('q', 'xt', false)
+    assert(not plugin.is_open(), 'q 应关闭引用面板')
+    assert(#vim.api.nvim_list_tabpages() == 1 and vim.deep_equal(vim.fn.winlayout(), layout), '应保留原窗口布局')
+    assert(vim.api.nvim_get_current_win() == origin, 'q 应回到发起引用查询的右侧分屏')
+    vim.api.nvim_win_close(origin, true)
     vim.api.nvim_set_current_win(win)
     plugin.references()
     requests[#requests].callback(nil, { locations = {}, encoding = 'utf-16' })

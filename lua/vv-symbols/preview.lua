@@ -60,18 +60,31 @@ function Preview:show(node)
   end
 end
 
+---只有确认跳转才通知标签栏等集成，移动预览和取消不触发
+function M.jump(location, encoding)
+  if not vim.lsp.util.show_document(location, encoding or 'utf-16', { focus = true }) then return false end
+  vim.api.nvim_exec_autocmds('User', {
+    pattern = 'VVSymbolsJump',
+    modeline = false,
+    data = { win = vim.api.nvim_get_current_win(), buf = vim.api.nvim_get_current_buf() },
+  })
+  return true
+end
+
 ---确认位置并进入源码；之后关闭面板不能撤销这次跳转
-function Preview:commit(node)
+---@param destination? integer 聚焦模式中保留跳转记录的原始窗口
+function Preview:commit(node, destination)
   local target = location(node)
   if not target or not vim.api.nvim_win_is_valid(self.source_win) then return false end
   -- 从原始位置确认跳转，保留 Neovim 的 jumplist/tagstack 和 listed buffer 语义
   self:restore()
   vim.api.nvim_set_current_win(self.source_win)
-  return vim.lsp.util.show_document(
-    { uri = node.uri, range = node.selection_range },
-    node.encoding or 'utf-16',
-    { focus = true }
-  )
+
+  local location = { uri = node.uri, range = node.selection_range }
+  if destination then
+    return vim.api.nvim_win_call(destination, function() return M.jump(location, node.encoding) end)
+  end
+  return M.jump(location, node.encoding)
 end
 
 ---撤销预览；focus 默认 false，退出侧栏时由调用方显式传 true

@@ -64,6 +64,11 @@ T['peek 预览、确认、恢复与过期响应'] = function()
       })
     end
 
+    local jumps = {}
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'VVSymbolsJump',
+      callback = function(event) jumps[#jumps + 1] = event.data end,
+    })
     -- 单结果：浮窗打开、快照与光标落点正确
     open({ locations = { location(impl_a, 1, 9) } })
     assert(Peek.is_open(), '有结果时浮窗应打开')
@@ -127,6 +132,8 @@ T['peek 预览、确认、恢复与过期响应'] = function()
     open({ locations = { location(impl_a, 1, 9) } })
     key('<CR>')
     assert(not Peek.is_open(), '确认后浮窗应关闭')
+    assert(#jumps == 1 and jumps[1].win == source_win and jumps[1].buf == vim.api.nvim_get_current_buf(),
+      '仅确认后应通知实际落点，预览、切换和取消均不通知')
     assert(vim.api.nvim_get_current_win() == source_win, '确认后焦点应在源窗口')
     assert(
       vim.uv.fs_realpath(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(source_win)))

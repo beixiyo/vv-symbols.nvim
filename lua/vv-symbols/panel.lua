@@ -5,6 +5,7 @@ local Match = require('vv-utils.match')
 local Model = require('vv-symbols.model')
 local Renderer = require('vv-symbols.render')
 local Preview = require('vv-symbols.preview')
+local Focus = require('vv-symbols.focus')
 local Navigation = require('vv-symbols.navigation')
 local M = {}
 local View = {}
@@ -136,7 +137,7 @@ local function jump(view, node)
   local win = source_window(view)
   if not win then return end
   local active = view.preview or Preview.new(win)
-  if active:commit(node) then view.preview = nil end
+  if Focus.commit(view.focus, active, node) then view.preview = nil end
 end
 
 local function preview(view, node)
@@ -184,6 +185,7 @@ function M.new(opts)
     data = { nodes = {}, results = {}, status = 'loading' },
     filtered = {},
   }, View)
+
   view.tree = Tree.new({
     id = 'vv-symbols',
     filetype = 'vv-symbols',
@@ -192,10 +194,15 @@ function M.new(opts)
     position = opts.config.panel.position,
     state = opts.config.panel.state or nil,
     toolbar = { position = 'bottom', items = function() return hints(view) end, key_hl = 'Special' },
+
     source = function() return view.filtered end,
     preview = function(node) preview(view, node) end,
     open = function(node) jump(view, node) end,
-    jump = function(node) jump(view, node) end,
+    jump = function(node)
+      jump(view, node)
+      if view.focus then view:close() end
+    end,
+
     on_refresh = opts.on_refresh,
     on_close = function()
       if view.resize_group then
@@ -203,7 +210,12 @@ function M.new(opts)
         view.resize_group = nil
       end
       view:close_prompt()
-      restore_preview(view, true)
+      restore_preview(view)
+      -- :close / :tabclose 不经过 View:close，等窗口销毁后再检查临时页归属
+      local focus = view.focus
+      view.focus = nil
+      if focus then vim.schedule(function() Focus.close(focus) end) end
+
       view.reference_mode = false
       view.return_to_symbols, view.pending_return = nil, nil
       opts.on_close()
@@ -222,16 +234,19 @@ function M.new(opts)
           end
         end,
       })
+
       local actions = {
         next_item = function() Navigation.move(tree, 1) end,
         prev_item = function() Navigation.move(tree, -1) end,
         open_node = function() Navigation.open(tree) end,
         filter = function() view:filter() end,
         kind = function() view:choose_kind() end,
+
         functions = function()
           local kinds = not vim.deep_equal(view.kinds, { 'Function' }) and { 'Function' } or false
           view:set_filter({ kinds = kinds })
         end,
+
         clear_filter = function() view:set_filter({ query = '', kinds = false }) end,
         references = function()
           local node = selected(view)
@@ -247,6 +262,7 @@ function M.new(opts)
             view.pending_return = nil
           end
         end,
+
         back = function() view:back() end,
         refresh = opts.on_refresh,
         close = function()
@@ -257,6 +273,7 @@ function M.new(opts)
           end
         end,
         open = function() jump(view, selected(view)) end,
+
         help = function()
           require('vv-utils.help_panel').open({
             source_buf = buf,
@@ -326,16 +343,32 @@ end
 
 ---打开并聚焦面板
 function View:open()
-  if not self.tree:is_open() and self.opts.config.panel.preview then
+  local opening = not self.tree:is_open()
+  if opening then
     local win = source_window(self)
-    if win then self.preview = Preview.new(win) end
+    local panel = self.opts.config.panel
+    if panel.focus_mode then self.focus = Focus.open(win) end
+    if self.focus then win = self.focus.win end
+    if panel.preview and win then self.preview = Preview.new(win) end
   end
-  self.tree:open()
+
+  local ok, err = pcall(self.tree.open, self.tree)
+  if not ok then
+    local focus = self.focus
+    self.focus = nil
+    restore_preview(self)
+    if focus then Focus.close(focus) end
+    error(err, 0)
+  end
+  -- 侧栏设定宽度后只把余量还给相邻窗口；等固定宽度和工具栏落定再均分编辑区
+  if opening and vim.o.equalalways then vim.cmd('wincmd =') end
   if self.reference_mode then Navigation.focus_result(self.tree) end
 end
 ---幂等关闭输入和面板
 function View:close()
   self:close_prompt()
+  -- BufWipeout 时关闭流程仍会选中相邻窗口，必须在销毁侧栏前先切回发起窗口
+  if self.tree.win == vim.api.nvim_get_current_win() then restore_preview(self, true) end
   if self.tree:is_open() and #vim.api.nvim_list_tabpages() == 1 then
     local normal = vim.tbl_filter(
       function(win) return win ~= self.tree.toolbar_win and vim.api.nvim_win_get_config(win).relative == '' end,
@@ -351,7 +384,10 @@ function View:close()
       return
     end
   end
+  local focus = self.focus
+  self.focus = nil
   self.tree:close()
+  if focus then Focus.close(focus) end
 end
 ---查询实际窗口是否存在
 function View:is_open() return self.tree:is_open() end
@@ -502,7 +538,7 @@ end
 function View:jump_single(node, win)
   if not win or not vim.api.nvim_win_is_valid(win) then return false end
   local active = self.preview or Preview.new(win)
-  if not active:commit(node) then return false end
+  if not Focus.commit(self.focus, active, node) then return false end
   self.preview = nil
   if self.reference_mode then self:close() end
   return true
@@ -530,6 +566,7 @@ return M
 
 ---@class VVSymbolsView
 ---@field tree VVTreePanel
+---@field focus? VVSymbolsFocus
 ---@field data table
 ---@field reference_mode? boolean
 ---@field prompt? VVPromptHandle

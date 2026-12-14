@@ -1,6 +1,25 @@
 local H = dofile('tests/helpers.lua')
 local T, child = H.new_set()
 
+T['关闭聚焦模式时两列编辑窗在侧栏打开后均分剩余宽度'] = function()
+  child.lua_func(function()
+    vim.o.columns = 180
+    vim.o.equalalways = true
+    local first = vim.api.nvim_get_current_win()
+    vim.cmd.vsplit()
+    local second = vim.api.nvim_get_current_win()
+    local view = require('vv-symbols.panel').new({
+      config = require('vv-symbols.config').normalize({ panel = { width = 40, focus_mode = false } }),
+      on_close = function() end,
+    })
+    view:open()
+    local width = vim.api.nvim_win_get_width
+    assert(width(0) == 40, '应保留侧栏配置宽度')
+    assert(math.abs(width(first) - width(second)) <= 1, '两个编辑窗应等宽')
+    view:close()
+  end)
+end
+
 T['面板筛选、输入、缩放与资源清理'] = function()
   child.lua_func(function()
     local splits = vim.env.VV_TEST_SPLITS

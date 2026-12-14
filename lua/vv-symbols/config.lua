@@ -23,7 +23,7 @@ local PEEK_ACTIONS = {
 
 ---@type VVSymbolsConfig
 local defaults = {
-  panel = { width = 42, position = 'left', preview = true },
+  panel = { width = 42, position = 'left', preview = true, focus_mode = true },
   filter = { mode = 'subseq', kinds = false, debounce_ms = 150 },
   lens = {
     enabled = true,
@@ -111,6 +111,7 @@ function M.normalize(opts)
       and config.filter.debounce_ms % 1 == 0,
     'filter.debounce_ms must be a non-negative integer'
   )
+  assert(type(config.panel.focus_mode) == 'boolean', 'panel.focus_mode must be a boolean')
   assert(config.panel.position == 'left' or config.panel.position == 'right', 'invalid panel position')
   assert(vim.tbl_contains({ 'subseq', 'fixed', 'regex' }, config.filter.mode), 'invalid filter mode')
   assert(config.filter.kinds == false or type(config.filter.kinds) == 'table', 'filter.kinds must be a list or false')
@@ -183,6 +184,7 @@ return M
 ---@field width integer 面板宽度 @default 42
 ---@field position 'left'|'right' 面板位置 @default 'left'
 ---@field preview boolean 光标移动时预览源码位置 @default true
+---@field focus_mode boolean 多编辑窗时在临时标签页打开侧栏 @default true
 
 ---@class VVSymbolsPanelConfig: VVSymbolsPanelSettings
 ---@field state? VVStateHandle 宽度持久句柄；合并后派生，由 setup 第二参数 deps.state 注入，未给则为 register('vv-symbols', 'panel')；仅 setup 后的配置保证存在

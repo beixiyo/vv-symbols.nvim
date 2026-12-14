@@ -222,7 +222,8 @@ function M.open(opts)
   view:update(current)
   if previous_filter then view:set_filter(previous_filter) end
   view:open()
-  if opts.focus == false and vim.api.nvim_win_is_valid(original_win) then vim.api.nvim_set_current_win(original_win) end
+  local editor = view.focus and view.focus.win or original_win
+  if opts.focus == false and vim.api.nvim_win_is_valid(editor) then vim.api.nvim_set_current_win(editor) end
   if not current.tick or current.tick ~= vim.api.nvim_buf_get_changedtick(buf) then refresh_session(current) end
 end
 
@@ -324,7 +325,8 @@ end
 
 ---浮窗预览光标符号的 LSP 位置；method 缺省取 config.peek.method（默认 'auto'）；cursor 使用零基字节列
 ---浮窗内键位由 config.peek.keys 决定（默认 ]p / [p 切换，Enter 确认跳转），q/Esc 关闭
----@param opts? {method?:string,buf?:integer,cursor?:table,client_id?:integer}
+---@param opts? {method?:string,buf?:integer,cursor?:table,client_id?:integer,on_finish?:fun(),before_jump?:fun():boolean?}
+---@return fun()? cancel
 function M.peek(opts)
   opts = opts or {}
   local buf = opts.buf or vim.api.nvim_get_current_buf()
@@ -334,7 +336,9 @@ function M.peek(opts)
   local cursor = opts.cursor or { line = win_cursor[1] - 1, byte_col = win_cursor[2] }
   local method, fallback_method = Peek.plan(opts.method or config.peek.method, buf, cursor)
 
-  Peek.open({
+  return Peek.open({
+    on_finish = opts.on_finish,
+    before_jump = opts.before_jump,
     method = method,
     fallback_method = fallback_method,
     buf = buf,

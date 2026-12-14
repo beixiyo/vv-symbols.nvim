@@ -112,17 +112,22 @@ T['Ctrl 鼠标跳转、下划线与映射所有权'] = function()
     mouse('left', 'press', env.panel_win, 0, 9)
     mouse('left', 'press', env.plain_win, 0, 9)
     assert(#lua('return _G.calls') == 1, '行号列、面板与无 LSP 的 buffer 中 Ctrl+左键必须交还原生行为')
-    -- 0.13+ 原生 <C-LeftMouse> 是放置多光标，nvim_mcursor 返回全部额外光标数：上面三次交还 + 本次 = 4
-    local extra = lua([[
-      if not vim.api.nvim_mcursor then return false end
-      return vim.api.nvim_mcursor(vim.api.nvim_win_get_buf(...), { 1, 20 })
-    ]], env.plain_win)
-    assert(extra == false or extra == 4, '交还后应执行原生多光标，实际额外光标数: ' .. tostring(extra))
-    if extra == false then
+    if child.fn.exists('+follow') == 0 then
       -- 0.12 原生 Ctrl+左键是 tag 跳转；无 tags 的 fixture 必须报这个精确错误，而非插件拦截
       assert(child.v.errmsg == 'E426: Tag not found: foo_bar', '交还原生 tag 跳转应产生准确的缺失 tag 错误')
       child.v.errmsg = ''
     else
+      -- 0.13 的原生 Ctrl+左键在被点击的 buffer 放置光标，定义跳转本身不能额外落点
+      local positions = lua([[
+        local ns = vim.api.nvim_get_namespaces()['nvim.multicursor']
+        return vim.tbl_map(function(win)
+          local buf = vim.api.nvim_win_get_buf(win)
+          return vim.tbl_map(function(mark) return { mark[2], mark[3] } end,
+            vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}))
+        end, { ... })
+      ]], env.code_win, env.panel_win, env.plain_win)
+      assert(vim.deep_equal(positions, { { { 1, 0 } }, { { 0, 9 } }, { { 0, 9 } } }),
+        '交还原生的三个点击应各自落在目标 buffer：' .. vim.inspect(positions))
       assert(child.v.errmsg == '', '原生多光标分支不得产生 tag 错误')
     end
 
