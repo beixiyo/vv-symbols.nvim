@@ -74,6 +74,14 @@ local function select_client(opts, method)
   return client
 end
 
+---@param opts {buf?:integer,client_id?:integer}
+---@param method string
+---@return boolean
+function M.can_locate(opts, method)
+  local protocol_method = LOCATION_METHODS[method]
+  return protocol_method ~= nil and select_client(opts, protocol_method) ~= nil
+end
+
 local function uri_for_buffer(buf) return vim.uri_from_bufnr(buf) end
 
 local function cursor_position(opts, client, buf)

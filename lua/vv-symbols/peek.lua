@@ -97,11 +97,8 @@ function drill(method)
 
   local win_cursor = vim.api.nvim_win_get_cursor(peek.win)
   local cursor = { line = win_cursor[1] - 1, byte_col = win_cursor[2] }
-  local fallback
-  method, fallback = M.plan(method, buf, cursor)
   M.open(vim.tbl_extend('force', active.request, {
     method = method,
-    fallback_method = fallback,
     buf = buf,
     cursor = cursor,
     client_id = active.client_id,
@@ -233,11 +230,63 @@ local function show(location)
   end
 end
 
+-- 客户端就绪时重新读取语义 token，避免沿用 attach 前的判断
+local function ready_plan(opts)
+  local method = opts.method or 'implementation'
+  if method == 'auto' then
+    method = M.resolve_method(opts.buf, opts.cursor)
+    if method == 'implementation' then
+      if Lsp.can_locate(opts, method) then return method, 'definition' end
+      method = 'definition'
+    end
+  end
+  if Lsp.can_locate(opts, method) then return method end
+end
+
+-- 快照和浮窗中，接收按键的 buffer 与 LSP 文档不是同一个
+local function wait_for_client(opts, query, abort)
+  local api = vim.api
+  local timeout = opts.timeout_ms or require('vv-symbols.config').normalize().timing.timeout_ms
+  local group = api.nvim_create_augroup('VVSymbolsPeekWait', { clear = true })
+  local tick = api.nvim_buf_get_changedtick(opts.buf)
+  local timer
+  local function dispose()
+    if not group then return end
+    api.nvim_del_augroup_by_id(group)
+    group = nil
+    if not timer:is_closing() then timer:close() end
+  end
+  local function stop(timed_out)
+    if not group then return end
+    dispose()
+    abort(timed_out)
+  end
+  api.nvim_create_autocmd({ 'CursorMoved', 'BufLeave', 'WinLeave' }, {
+    group = group, buffer = api.nvim_get_current_buf(), callback = function() stop(false) end,
+  })
+  api.nvim_create_autocmd({ 'BufUnload', 'TextChanged', 'TextChangedI' }, {
+    group = group, buffer = opts.buf, callback = function() stop(false) end,
+  })
+  api.nvim_create_autocmd('LspAttach', {
+    group = group, buffer = opts.buf,
+    callback = vim.schedule_wrap(function()
+      if not group then return end
+      if not api.nvim_buf_is_loaded(opts.buf) or api.nvim_buf_get_changedtick(opts.buf) ~= tick then return stop(false) end
+      local method, fallback = ready_plan(opts)
+      if not method then return end
+      dispose()
+      query(method, fallback)
+    end),
+  })
+  timer = vim.defer_fn(function() stop(true) end, timeout)
+  return dispose
+end
+
 ---查询并在浮窗预览光标符号的 LSP 位置
----@param opts {method?:string,fallback_method?:string,buf:integer,cursor:{line:integer,byte_col:integer},client_id?:integer,timeout_ms?:integer,include_declaration?:boolean,peek:VVSymbolsPeekConfig,loading_buf?:integer,on_finish?:fun(),before_jump?:fun():boolean?}
+---@param opts {method?:string,buf:integer,cursor:{line:integer,byte_col:integer},client_id?:integer,timeout_ms?:integer,include_declaration?:boolean,peek:VVSymbolsPeekConfig,loading_buf?:integer,on_finish?:fun(),before_jump?:fun():boolean?}
 function M.open(opts)
   local method = opts.method or 'implementation'
-  if not titles[method] then
+  if method ~= 'auto' and not titles[method] then
     vim.notify(('vv-symbols: peek does not support %s'):format(method), vim.log.levels.WARN)
     return
   end
@@ -322,22 +371,23 @@ function M.open(opts)
     end)
     if pending and revision == token then state.cancel = cancel end
   end
-  query(method, opts.fallback_method)
+
+  local primary, fallback = ready_plan(opts)
+  if primary then
+    query(primary, fallback)
+  else
+    state.cancel = wait_for_client(opts, query, function(timed_out)
+      state.cancel = nil
+      stop_loading()
+      finish_request(state)
+      if revision ~= token then return end
+      if not keep then M.close(false) end
+      if timed_out then vim.notify('vv-symbols: timed out waiting for LSP support for ' .. method, vim.log.levels.WARN) end
+    end)
+  end
   return function()
     if revision == token then M.close(false) end
   end
-end
-
----把配置的查询方法解析为实际方法与后备方法；非 'auto' 原样返回、无后备
----@param method string
----@param buf integer
----@param cursor {line:integer,byte_col:integer} 零基行与字节列
----@return string method
----@return string? fallback_method
-function M.plan(method, buf, cursor)
-  if method ~= 'auto' then return method, nil end
-  local resolved = M.resolve_method(buf, cursor)
-  return resolved, resolved == 'implementation' and 'definition' or nil
 end
 
 ---把 'auto' 解析为具体方法：光标处语义 token 是类型时查 definition，否则 implementation

@@ -12,6 +12,7 @@ T['LSP 等待帧落点与终结释放'] = function()
         symbol_requests[#symbol_requests + 1] = { opts = opts, callback = callback }
         return function() end
       end,
+      can_locate = function() return true end,
       locations = function(opts, callback)
         pending[#pending + 1] = { opts = opts, callback = callback }
         return function() end

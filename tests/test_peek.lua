@@ -10,6 +10,7 @@ T['peek 预览、确认、恢复与过期响应'] = function()
     local requests = {}
     package.preload['vv-symbols.lsp'] = function()
       return {
+        can_locate = function() return true end,
         locations = function(opts, callback)
           requests[#requests + 1] = { opts = opts, callback = callback }
           return function() end
@@ -234,6 +235,7 @@ T['实际关闭预览时取消在途请求并释放等待帧'] = function()
   child.lua_func(function()
     local requests = {}
     package.loaded['vv-symbols.lsp'] = {
+      can_locate = function() return true end,
       locations = function(opts, callback)
         local request = { method = opts.method, callback = callback, cancelled = 0 }
         requests[#requests + 1] = request
@@ -274,8 +276,7 @@ T['实际关闭预览时取消在途请求并释放等待帧'] = function()
         vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'target()' })
         local function open()
           Peek.open({
-            method = 'implementation',
-            fallback_method = fallback and 'definition' or nil,
+            method = fallback and 'auto' or 'implementation',
             buf = buf,
             cursor = { line = 0, byte_col = 0 },
             peek = peek_config,
@@ -315,6 +316,7 @@ T['auto 首选查询报错时回退定义，显式查询保留实际错误'] = f
   child.lua_func(function()
     local requests, notices = {}, {}
     package.loaded['vv-symbols.lsp'] = {
+      can_locate = function() return true end,
       locations = function(opts, callback)
         requests[#requests + 1] = { method = opts.method, callback = callback }
         return function() end
@@ -328,7 +330,7 @@ T['auto 首选查询报错时回退定义，显式查询保留实际错误'] = f
     local path = vim.env.VV_TEST_TMP .. '/assets.go'
     vim.fn.writefile({ 'package web', 'func Assets() {}' }, path)
     local opts = {
-      method = 'implementation', fallback_method = 'definition', buf = buf,
+      method = 'auto', buf = buf,
       cursor = { line = 0, byte_col = 4 }, peek = require('vv-symbols.config').normalize().peek,
     }
     -- 真实 gopls 对普通函数返回错误，而不是空 implementation 列表
@@ -347,13 +349,13 @@ T['auto 首选查询报错时回退定义，显式查询保留实际错误'] = f
     assert(vim.api.nvim_buf_get_lines(UiPeek.current().buf, 1, 2, false)[1] == 'func Assets() {}', '必须预览定义文件')
     Peek.close(true)
 
-    opts.fallback_method = nil
+    opts.method = 'implementation'
     Peek.open(opts)
     requests[3].callback(err)
     assert(#requests == 3 and not Peek.is_open(), '显式 implementation 不应悄悄回退')
     assert(notices[1] == 'vv-symbols: ' .. err.message, '错误对象应显示服务端消息而不是 table 地址')
 
-    opts.fallback_method = 'definition'
+    opts.method = 'auto'
     Peek.open(opts)
     requests[4].callback(err)
     requests[5].callback({ code = -32603, message = 'definition failed' })

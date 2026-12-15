@@ -1,6 +1,66 @@
 local H = dofile('tests/helpers.lua')
 local T, child = H.new_set()
 
+T['peek 默认等待目标能力，只有自动模式可以使用后备方法'] = function()
+  child.lua_func(function()
+    local F = dofile(vim.env.VV_TEST_REPO .. '/tests/lsp_helpers.lua')
+    local plugin = require('vv-symbols')
+    vim.lsp.semantic_tokens.get_at_pos = function() return {} end
+    local formatter = F.client_fixture(1, { ['textDocument/formatting'] = true })
+    local language = F.client_fixture(2, { ['textDocument/definition'] = true })
+    local clients = { formatter }
+    local finished = 0
+    local opts = { method = 'auto', on_finish = function() finished = finished + 1 end }
+    F.with_clients(clients, function()
+      local cancel = assert(plugin.peek(opts))
+      assert(finished == 0, '格式化客户端不能结束等待')
+      table.insert(clients, language)
+      for _ = 1, 2 do
+        vim.api.nvim_exec_autocmds('LspAttach', { buffer = 0, data = { client_id = language.id } })
+      end
+      F.wait_for(function() return #language.requests > 0 end)
+      assert(#language.requests == 1 and language.requests[1].method == 'textDocument/definition')
+      cancel()
+      assert(finished == 1 and #language.cancelled == 1, '就绪后应取消在途请求')
+
+      opts.method = 'implementation'
+      local earlier = assert(plugin.peek(opts))
+      opts.method, opts.client_id = 'auto', formatter.id
+      local later = assert(plugin.peek(opts))
+      earlier()
+      assert(finished == 2 and #language.requests == 1, '替换等待只应结算旧查询，不应绕过指定客户端')
+      later()
+      assert(finished == 3, '取消等待也应释放资源')
+    end)
+  end)
+end
+
+T['peek 等待可取消，超时后迟到的 LSP 不再重启查询'] = function()
+  child.lua_func(function()
+    local F = dofile(vim.env.VV_TEST_REPO .. '/tests/lsp_helpers.lua')
+    local plugin = require('vv-symbols')
+    plugin.setup({ lens = { enabled = false }, timing = { timeout_ms = 40 } })
+    local clients, notices, finished = {}, {}, 0
+    local opts = { method = 'definition', on_finish = function() finished = finished + 1 end }
+    vim.notify = function(message) notices[#notices + 1] = message end
+    F.with_clients(clients, function()
+      plugin.peek(opts)
+      vim.api.nvim_exec_autocmds('CursorMoved', { buffer = 0 })
+      assert(finished == 1 and #notices == 0, '移动光标应静默取消等待')
+      plugin.peek(opts)
+      F.wait_for(function() return finished == 2 end, 500)
+      assert(#notices == 1 and notices[1]:find('timed out'), '等待超时应只提示一次')
+      clients[1] = F.client_fixture(1, { ['textDocument/definition'] = true })
+      vim.api.nvim_exec_autocmds('LspAttach', { buffer = 0, data = { client_id = 1 } })
+      local drained = false
+      vim.schedule(function() drained = true end)
+      F.wait_for(function() return drained end)
+      assert(finished == 2 and #clients[1].requests == 0, '过期查询不得复活')
+    end)
+    plugin.disable()
+  end)
+end
+
 T['peek 自定义按键与位置方法'] = function()
   child.lua_func(function()
     -- peek 快捷键契约：trigger 随 LSP attach 注册为 buffer-local、auto 方法按语义 token 选择、
@@ -10,6 +70,7 @@ T['peek 自定义按键与位置方法'] = function()
     package.loaded['vv-symbols.lsp'] = {
       symbols = function() return function() end end,
       references = function() return function() end end,
+      can_locate = function() return true end,
       locations = function(opts, callback)
         requests[#requests + 1] = { method = opts.method, callback = callback }
         return function() end
@@ -115,6 +176,7 @@ T['auto 在实现为空时预览定义，固定方法不回退，关闭后忽略
     local requests = {}
     package.loaded['vv-symbols.lsp'] = {
       symbols = function() return function() end end,
+      can_locate = function() return true end,
       locations = function(opts, callback)
         local request = { method = opts.method, callback = callback }
         requests[#requests + 1] = request
@@ -140,7 +202,7 @@ T['auto 在实现为空时预览定义，固定方法不回退，关闭后忽略
       } },
     }
 
-    -- gopls 在普通具体方法上返回空实现，但 definition 能定位到函数体。
+    -- gopls 在普通具体方法上返回空实现，但 definition 能定位到函数体
     plugin.peek()
     assert(requests[1].method == 'implementation', 'auto 应先查实现')
     requests[1].callback(nil, { locations = {} })
@@ -168,7 +230,7 @@ T['auto 在实现为空时预览定义，固定方法不回退，关闭后忽略
     fallback.callback(nil, result)
     assert(not Peek.is_open(), '关闭后到达的定义响应不得重建浮窗')
 
-    -- 同步空响应不能让旧 cancel 覆盖正在等待的后备查询。
+    -- 同步空响应不能让旧 cancel 覆盖正在等待的后备查询
     local locations = package.loaded['vv-symbols.lsp'].locations
     package.loaded['vv-symbols.lsp'].locations = function(opts, callback)
       if opts.method == 'implementation' then
@@ -191,6 +253,7 @@ T['浮窗内位置键查询快照对应的真实文档，无结果时保留当�
     package.loaded['vv-symbols.lsp'] = {
       symbols = function() return function() end end,
       references = function() return function() end end,
+      can_locate = function() return true end,
       locations = function(opts, callback)
         requests[#requests + 1] = { opts = opts, callback = callback }
         return function() end
